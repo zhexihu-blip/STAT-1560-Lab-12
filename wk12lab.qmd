@@ -1,0 +1,450 @@
+---
+title: "STAT 1560: Week 12/13 Lab"
+author: Rex Hu
+format: pdf
+editor: visual
+---
+
+## Project Goal
+
+Suppose you manage a bike-share network and need to decide how many bikes to place at each station at the start of the day. Use past trip data to estimate user demand, then simulate requests to compare different placements of the same fleet. Your goal is to recommend a placement that serves more requests.
+
+Use the model from Lab 11: independent NHPPs for origin--destination pairs, with hourly rates that repeat each day. You may reuse or improve your arrival-rate estimator and NHPP simulator.
+
+## Design
+
+Before coding, sketch how you will go from the trip data to a placement recommendation. Include importing and cleaning the data, estimating arrival rates, simulating requests, evaluating placements, and summarizing results. Identify the functions you will need and what each takes in and returns. You may use a diagram or pseudocode.
+
+Choose how to generate and compare placements. For example, compare an even allocation with one based on estimated demand. Two placements for one fixed fleet size are sufficient. Choose a measure for comparing them, such as the mean number of requests served per day.
+
+You may assume that a bike arrives at its destination immediately after a request is served, so you do not need to model travel time.
+
+## Implement
+
+Connect your Week 11 functions and add functions to create and evaluate placements. Check that the functions use consistent station labels and time formats.
+
+Recall that the Week 11 estimator returns `NA` when bike availability is zero. We cannot estimate demand for that station pair and hour from the data. Decide how to handle these rates before simulating and explain your choice. An `NA` rate does not mean there is no demand.
+
+Start with a small example and run one simulated day through all your functions. Once this works, compare placements over 100--200 simulated days. Use the same requests for both placements on each day so you can compare how they respond to the same demand.
+
+Keep your functions, tests, and main analysis script in separate files. For example, use `bike_functions.R`, `tests/test_bikes.R`, and `run_analysis.R`, with generated tables and figures in `results/`. Keep settings such as your fleet size, repetitions, and seed together.
+
+### Using `.gitignore`
+
+A **`.gitignore` file** lists files and folders that Git should ignore when adding new files. Create a file named `.gitignore` in your main project folder. For example:
+
+``` text
+# Local data and R session files
+/data/
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+```
+
+Here, `/data/` tells Git to ignore the data folder in your main project folder. Keep the raw CSV there and explain in your README where to find it. Commit your code, tests, README, `.gitignore`, and final tables or figures. Use `git status --ignored` to check which files are being ignored.
+
+Ignoring a file does not stop tracking it if it was already committed. If necessary, `git rm --cached path/to/file` removes it from Git's index while keeping the local copy; earlier commits still contain it. Keep raw data out of the repository you share on GitHub.
+
+## Test
+
+Use small examples with known answers to test your functions. For example:
+
+- **Rate estimation:** Calculate a rate by hand, including days with no trips and the adjustment for bike availability.
+- **Arrival simulation:** Check that zero rates produce no requests and that simulated times, stations, and acceptance probabilities are valid. Compare average counts over repeated simulations with the expected counts.
+- **Placement evaluation:** Trace a few requests by hand, including an empty origin and a same-station trip. Check that inventories stay nonnegative, bikes are conserved, and served plus unserved equals total requests.
+
+Save these checks in your test file. Be prepared to explain them at your TA check-in.
+
+## Iterate
+
+As you test your code, use the results to revise your functions or design. When something fails, work through a small example to find the cause, make a change, and rerun your tests. Get each piece working before adding more.
+
+Document your functions and update your README with the required packages, data location, and instructions for running the tests and analysis. Push your code to GitHub.
+
+## Recommendation
+
+Recommend a placement using your simulation results. Your final results should summarize served and unserved requests using test statistics, confidence intervals, tables, or figures. A confidence interval in this setting describes simulation uncertainty for your fitted model.
+
+```{r}
+library(dplyr)
+#' Estimate hourly bike arrival rates
+#'
+#' It first reconstructs station inventories from data and then estimate
+#' hourly arrival rates for each possible trip.
+#'
+#' @param data A data frame containing bike trip information,
+#' including start_station, end_station, start_time, and end_time.
+#' @param window_start: a POSIXct date-time; 
+#' the beginning of the observation window.
+#' @param window_end: a POSIXct date-time; the end of the observation window.
+#'
+#' @return A data frame containing origin, destination, hour,
+#' observed_rate, availability, and adjusted arrival rate.
+#'
+bike<-read.csv("sample_bike.csv")
+
+estimate_arrival_rates <- function(data, window_start, window_end) {
+  
+  #The recreation of inventory_history from week 10 lab
+  data<-data %>%
+    select(start_station, end_station, start_time, end_time)
+  
+  data$start_time<-as.POSIXct(data$start_time)
+  data$end_time<-as.POSIXct(data$end_time)
+  data$start_station<-as.character(data$start_station)
+  data$end_station<-as.character(data$end_station)
+  data$start_date<-as.Date(substr(data$start_time, 1, 10))
+  data$end_date<-as.Date(substr(data$end_time, 1, 10))
+  window_start <- as.POSIXct(window_start)
+  window_end <- as.POSIXct(window_end)
+  
+  
+  rebalance_add<-data %>%
+    filter(start_station=="R") %>%
+    mutate(
+      station=end_station,
+      time=end_time,
+      inventory_change=1,
+      event_type="R",
+      priority=1
+    ) %>%
+    select(station, time, inventory_change, event_type, priority)
+  
+  customer_departure<-data %>%
+    filter(start_station!="R", end_station!="R") %>%
+    mutate(
+      station=start_station,
+      time=start_time,
+      inventory_change=-1,
+      event_type="C",
+      priority=2
+    ) %>%
+    select(station, time, inventory_change, event_type, priority)
+  
+  
+  customer_arrival<-data %>%
+    filter(start_station!="R", end_station!="R") %>%
+    mutate(
+      station=end_station,
+      time=end_time,
+      inventory_change=1,
+      event_type="C",
+      priority=3
+    ) %>%
+    select(station, time, inventory_change, event_type, priority)
+  
+  
+  rebalance_remove<-data %>%
+    filter(end_station=="R") %>%
+    mutate(
+      station=start_station,
+      time=start_time,
+      inventory_change=-1,
+      event_type="R",
+      priority=4
+    ) %>%
+    select(station, time, inventory_change, event_type, priority)
+  
+  
+  events<-bind_rows(
+    rebalance_add,
+    customer_departure,
+    customer_arrival,
+    rebalance_remove
+  ) %>%
+    arrange(time, priority)
+  
+  hour_marks <- seq(window_start, window_end, by = "hour")
+  
+  markers <- tidyr::expand_grid(
+    station = unique(events$station),
+    time = hour_marks
+  ) %>%
+    mutate(
+      inventory_change = 0,
+      event_type = "M",
+      priority = 5
+    )
+  
+  events <- bind_rows(events, markers) %>%
+    arrange(time, priority)
+  
+  stations<-unique(events$station)
+  inventory<-setNames(rep(0, length(stations)), stations)
+  events$inventory<-NA_integer_
+  
+  for (i in 1:nrow(events)){
+    station<-events$station[i]
+    inventory[station]<-inventory[station]+
+      events$inventory_change[i]
+    events$inventory[i]<-inventory[station]
+  }
+  
+  inventory_history<-events
+  ###########################
+  
+  
+  #Find inventory of that station right at the window_start
+  
+  initial_inventory <- inventory_history %>%
+    filter(time <= window_start) %>%
+    group_by(station) %>%
+    slice_max(time, n = 1, with_ties = FALSE) %>%
+    select(station, inventory)
+  
+  initial_inventory <- setNames(
+    initial_inventory$inventory,
+    initial_inventory$station
+  )
+  ##########################
+  
+  customer_trips <- data %>%
+    filter(
+      !is.na(start_station),
+      !is.na(end_station),
+      !is.na(start_time),
+      start_station != "R",
+      end_station != "R",
+      start_time >= window_start,
+      start_time < window_end
+    )
+  customer_trips$hour <- as.integer(format(customer_trips$start_time, "%H"))
+  
+  customer_trips <- customer_trips %>%
+    group_by(start_station, end_station, hour) %>%
+    summarise(n = n(), .groups = "drop")
+  
+  names(customer_trips)[1:2] <- c("origin", "destination")
+  
+  days <- as.numeric(
+    difftime(window_end, window_start, units = "days")
+  )
+  
+  customer_trips$observed_rate <- customer_trips$n / days
+  
+  possible_trips <- unique(customer_trips[, c("origin", "destination")])
+  
+  possible_trips_at_each_hour <- merge(
+    possible_trips,
+    data.frame(hour = 0:23)
+  )
+  
+  result <- left_join(
+    possible_trips_at_each_hour,
+    customer_trips[, c("origin", "destination", "hour",
+                       "observed_rate")],
+    by = c("origin", "destination", "hour")
+  )
+  result$observed_rate[is.na(result$observed_rate)] <- 0
+  
+  stations <- unique(result$origin)
+  
+  availability <- data.frame()
+  
+  for (i in stations) {
+    
+    station_activities <- events %>%
+      filter(
+        station == i,
+        time >= window_start,
+        time <= window_end
+      ) %>%
+      arrange(time, priority)
+    
+    available_minutes <- data.frame()
+    
+    for (j in 1:(nrow(station_activities) - 1)) {
+      
+      current <- station_activities[j, ]
+      next_event <- station_activities[j + 1, ]
+      
+      # Bikes are available between these two events
+      if (current$inventory > 0) {
+        
+        available_minutes <- rbind(
+          available_minutes,
+          data.frame(
+            origin = i,
+            hour = as.integer(format(current$time, "%H")),
+            minutes = as.numeric(difftime(
+              next_event$time,
+              current$time,
+              units = "mins"
+            ))
+          )
+        )
+      }
+    }
+    
+    # Sum available minutes within each hour
+    if (nrow(available_minutes) > 0) {
+      
+      station_availability <- available_minutes %>%
+        group_by(origin, hour) %>%
+        summarise(
+          availability = sum(minutes) / 60,
+          .groups = "drop"
+        )
+      
+      availability <- bind_rows(
+        availability,
+        station_availability
+      )
+    }
+  }
+  result <- left_join(
+    result,
+    availability,
+    by = c("origin", "hour")
+  )
+  
+  result$rate <- NA_real_
+  
+  available <- !is.na(result$availability) &
+    result$availability > 0
+  
+  result$rate[available] <-
+    result$observed_rate[available] / 
+    as.numeric(result$availability[available])
+  
+  result <- result[, c(
+    "origin", "destination", "hour",
+    "observed_rate", "availability", "rate"
+  )]
+  
+  result <- arrange(
+    result,
+    origin,
+    destination,
+    hour
+  )
+  
+  return(result)
+}
+
+estimate_arrival_rates(bike,"2022-02-16 00:00:00", 
+                       "2022-02-22 00:00:00")
+
+test_data <- data.frame(
+  start_station = c("R","4"),
+  end_station = c("4","10"),
+  start_time = c("2022-02-27 10:10:00","2022-02-28 10:30:00"),
+  end_time = c("2022-02-28 10:30:00","2022-02-28 11:00:00")
+)
+
+estimate_arrival_rates(
+  test_data,
+  "2022-02-27 00:00:00",
+  "2022-03-01 00:00:00"
+)
+
+
+
+
+
+#' Simulate customer arrivals using hourly arrival rates
+#'
+#' @param rates A data frame containing the origin, destination, hour, 
+#' and rate columns.
+#' @param start_time: a POSIXct date-time; the beginning of the simulation 
+#' window.
+#'
+#' @param end_time: a POSIXct date-time; the end of the simulation window.
+#'
+#'
+#' @return A data frame containing three columns:
+#'   origin, destination, and arrival_time.
+#'   Each row represents one simulated customer request.
+#'
+simulate_arrivals <- function(rates, start_time, end_time) {
+  
+  start_time <- as.POSIXct(start_time)
+  end_time <- as.POSIXct(end_time)
+  
+  arrivals <- data.frame(
+    origin = character(),
+    destination = character(),
+    arrival_time = as.POSIXct(character())
+  )
+  
+  pairs <- unique(rates[, c("origin", "destination")])
+  
+  for (i in 1:(nrow(pairs))) {
+    
+    origin <- pairs$origin[i]
+    destination <- pairs$destination[i]
+    
+    pair_rates <- rates[
+      rates$origin == origin &
+        rates$destination == destination, ]
+    
+    pair_rates$rate[is.na(pair_rates$rate)] <- 0
+    
+    M <- max(pair_rates$rate)
+    
+    if (M == 0) {
+      next
+    }
+    
+    candidate_times <- as.POSIXct(character())
+    candidate_time <- start_time
+    
+    repeat {
+      waiting_time <- rexp(1, rate = M)
+      candidate_time <- candidate_time + waiting_time * 3600
+      if (candidate_time >= end_time) {
+        break
+      }
+      candidate_times <- c(candidate_times, candidate_time)
+    }
+    
+    for (j in seq_along(candidate_times)) {
+      h <- as.integer(format(candidate_times[j], "%H"))
+      hourly_rate <- pair_rates$rate[
+        which(pair_rates$hour == h)
+      ]
+      
+      acceptance_probability <- hourly_rate / M
+      
+      if (runif(1) < acceptance_probability) {
+        arrivals <- rbind(
+          arrivals,
+          data.frame(
+            origin = as.character(origin),
+            destination = as.character(destination),
+            arrival_time = candidate_times[j]
+          )
+        )
+      }
+    }
+  }
+  
+  arrivals <- arrivals[
+    order(arrivals$origin), ]
+  
+  return(arrivals)
+}
+simulate_arrivals(estimate_arrival_rates(bike, 
+                                         "2022-02-16 00:00:00", 
+                                         "2022-02-22 00:00:00"), 
+                  "2022-02-16 00:00:00", 
+                  "2022-02-22 00:00:00")
+
+
+
+test_for_rates <- data.frame(
+  origin = rep("A", 24),
+  destination = rep("B", 24),
+  hour = 0:23,
+  rate = rep(0, 24)
+)
+
+result <- simulate_arrivals(
+  test_for_rates,
+  "2022-02-16 00:00:00",
+  "2022-02-17 00:00:00"
+)
+
+print(result)
+```
