@@ -214,7 +214,7 @@ estimate_arrival_rates <- function(data, window_start, window_end) {
       station_availability <- available_minutes %>%
         group_by(origin, hour) %>%
         summarise(
-          availability = sum(minutes) / 60,
+          availability = sum(minutes) / (60*days),
           .groups = "drop"
         )
       
