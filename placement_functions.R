@@ -1,6 +1,5 @@
 # placement_functions.R
 # Functions for handling missing rates and creating initial bike placements.
-# Run from the project root directory.
 
 #' Estimate missing hourly arrival rates
 #'

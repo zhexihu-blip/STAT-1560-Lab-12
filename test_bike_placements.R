@@ -14,7 +14,7 @@ fixed <- handle_missing_rates(rates_test)
 
 stopifnot(fixed$rate[2] == 0.75)
 stopifnot(!anyNA(fixed$rate))
-stopifnot(fixed$was_imputed[2])
+stopifnot(fixed$was_na[2])
 
 
 even <- create_even_placement(c("A", "B", "C", "D", "E"), 100)
@@ -88,4 +88,4 @@ stopifnot(
   ] == 1
 )
 
-cat("All placement and evaluation tests passed.\n")
+paste("All placement and evaluation tests passed.\n")

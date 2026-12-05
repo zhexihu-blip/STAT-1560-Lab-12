@@ -25,7 +25,7 @@ rates <- estimate_arrival_rates(
 
 rates <- handle_missing_rates(rates)
 
-cat("Number of estimated hour rates from NA:",
+paste("Number of estimated hour rates from NA:",
     sum(rates$was_na), "\n")
 
 
@@ -79,9 +79,9 @@ differences <- simulation_results$demand_served -
 difference_mean <- mean(differences)
 difference_ci <- t.test(differences)$conf.int
 
-cat("\nAverage additional requests served per day:",
+paste("\nAverage additional requests served per day:",
     difference_mean, "\n")
-cat("95% confidence interval:",
+paste("95% confidence interval:",
     difference_ci[1], "to", difference_ci[2], "\n")
 
 print(summary_table)
@@ -117,4 +117,4 @@ hist(
 abline(v = 0, lty = 2)
 dev.off()
 
-cat("\nAnalysis complete. Results saved in results/.\n")
+paste("\nAnalysis complete. Results saved in results/.\n")
