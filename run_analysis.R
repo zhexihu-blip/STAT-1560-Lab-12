@@ -77,12 +77,13 @@ differences <- simulation_results$demand_served -
   simulation_results$even_served
 
 difference_mean <- mean(differences)
-difference_ci <- t.test(differences)$conf.int
+difference_confidence_interval <- t.test(differences)$conf.int
 
 paste("\nAverage additional requests served per day:",
     difference_mean, "\n")
 paste("95% confidence interval:",
-    difference_ci[1], "to", difference_ci[2], "\n")
+    difference_confidence_interval[1], "to", difference_confidence_interval[2], 
+    "\n")
 
 print(summary_table)
 
